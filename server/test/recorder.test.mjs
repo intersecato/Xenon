@@ -423,3 +423,57 @@ test('computer sound that did not come is told; asked for silence, nothing is sa
   await win.rec.start({ target: 'screen', audio: 'sound' });
   assert.equal(win.changes[0].noSound, undefined);
 });
+
+// The engine's monitor list for a test: a reply, or a failure.
+function answerMonitors(host, reply) {
+  const ask = host.request.bind(host);
+  host.request = (cmd, body, opts) => {
+    if (cmd !== 'monitors') return ask(cmd, body, opts);
+    host.requests.push({ cmd, body, opts });
+    return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
+  };
+}
+
+test('the main screen is asked of the engine at the start and recorded', async () => {
+  const { host, rec } = setup();
+  answerMonitors(host, { monitors: [{ index: 0, primary: false }, { index: 2, primary: true }] });
+  await rec.start({ target: 'screen', screen: 'primary' });
+  assert.deepEqual(host.requests.map((q) => q.cmd), ['monitors', 'record_start']);
+  assert.equal(host.requests[1].body.monitor, 2);
+  await rec.stop();
+
+  // A window, and the screen in use, leave the choice to the engine.
+  await rec.start({ target: 'window', screen: 'primary' });
+  await rec.stop();
+  await rec.start({ target: 'screen', screen: 'active' });
+  await rec.stop();
+  const starts = host.requests.filter((q) => q.cmd === 'record_start');
+  assert.equal(host.requests.filter((q) => q.cmd === 'monitors').length, 1);
+  assert.equal(starts[1].body.monitor, undefined);
+  assert.equal(starts[2].body.monitor, undefined);
+});
+
+test('when the main screen cannot be told, the screen in use is recorded', async () => {
+  for (const reply of [new Error('boom'), { monitors: [{ index: 0 }, { index: 1 }] }, null]) {
+    const { host, rec } = setup();
+    answerMonitors(host, reply);
+    const r = await rec.start({ target: 'screen', screen: 'primary' });
+    assert.equal(r.ok, true);
+    assert.equal(host.requests.find((q) => q.cmd === 'record_start').body.monitor, undefined);
+  }
+});
+
+test('the Record key carries its screen to the recorder, and a key without one is left as it was', async () => {
+  const { host, rec } = setup();
+  answerMonitors(host, { monitors: [{ index: 1, primary: true }] });
+  const caps = createCapabilities({
+    capture: { host: { available: () => true }, store: () => ({ last: async () => null }), recorder: () => rec, reveal: () => {} },
+  });
+  await caps.run({ type: 'record', mode: 'start', target: 'screen', screen: 'primary' });
+  assert.equal(host.requests.find((q) => q.cmd === 'record_start').body.monitor, 1);
+  await caps.run({ type: 'record', mode: 'stop' });
+
+  assert.equal(validateAction({ type: 'record', target: 'screen', screen: 'primary' }).screen, 'primary');
+  assert.equal(validateAction({ type: 'record', target: 'screen', screen: '2' }).screen, 'active');
+  assert.equal('screen' in validateAction({ type: 'record', target: 'screen' }), false);
+});

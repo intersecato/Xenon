@@ -27,6 +27,7 @@ const { LAPSE_EVERY } = require('./captures');
 // GNOME and KDE (Wayland) the first recording waits for the desktop's "share
 // your screen" dialog, which the engine gives 120 s.
 const START_TIMEOUT_MS = 150000;
+const MONITORS_TIMEOUT_MS = 5000;
 const FPS = 60;
 // Engine failures the caller can act on keep their code; the rest are "failed".
 const PASS_THROUGH = new Set([
@@ -34,6 +35,9 @@ const PASS_THROUGH = new Set([
   'engine_failing', 'disk_full',
 ]);
 const TARGETS = Object.freeze(['screen', 'window']);
+// "active" is the screen in use; "primary" the main one, for a key pressed on a dashboard
+// that has a screen of its own, which would otherwise be the screen in use.
+const SCREENS = Object.freeze(['active', 'primary']);
 // "sound" is the app's sound for a window, the PC's for the screen; the
 // microphone is an extra track, never on unless asked.
 const AUDIO = Object.freeze(['sound', 'sound_mic', 'silent']);
@@ -74,7 +78,19 @@ function createRecorder({
     try { return options() || {}; } catch { return {}; }
   };
 
-  async function open(target, audio, every, webcam) {
+  // The main screen as the engine numbers it. Asked at every start, since the order of the
+  // screens changes when one is turned off or plugged in; when it cannot be told, the
+  // engine takes the screen in use.
+  async function mainMonitor() {
+    try {
+      const res = await host.request('monitors', {}, { timeoutMs: MONITORS_TIMEOUT_MS });
+      const list = Array.isArray(res?.monitors) ? res.monitors : [];
+      const main = list.find((m) => m?.primary);
+      return Number.isInteger(main?.index) ? { monitor: main.index } : {};
+    } catch { return {}; }
+  }
+
+  async function open(target, audio, every, webcam, screen) {
     const g = String(game() || '');
     const o = opts();
     // The chosen folder, or Videos when it is gone (an unplugged drive): the
@@ -83,11 +99,12 @@ function createRecorder({
     try { where = (await folder()) || where; } catch { /* the default folder */ }
     const plan = await store.plan({ kind: 'recording', game: g, root: where.dir || undefined, lapse: every });
     try { await mkdir(plan.dir); } catch { return { ok: false, error: 'write_failed' }; }
+    const mon = target === 'screen' && screen === 'primary' ? await mainMonitor() : {};
     const wanted = { sound: audio !== 'silent', mic: audio === 'sound_mic' };
     const look = { fps: o.fps || FPS, height: o.height || 0, quality: o.quality || 'normal', badge: o.badge !== false };
     const lapse = every ? { every } : {};
     const cam = webcam ? { webcam } : {};
-    const reply = await host.request('record_start', { target, path: plan.file, ...look, ...wanted, ...lapse, ...cam }, { timeoutMs: START_TIMEOUT_MS });
+    const reply = await host.request('record_start', { target, ...mon, path: plan.file, ...look, ...wanted, ...lapse, ...cam }, { timeoutMs: START_TIMEOUT_MS });
     // The user closed the desktop's dialog: nothing to report, like a screenshot.
     if (reply && reply.error === 'cancelled') return { ok: true, cancelled: true };
     if (!reply || reply.ok !== true) {
@@ -113,18 +130,19 @@ function createRecorder({
     return { ok: true, recording: true, target, ...info, ...lapse, ...notes };
   }
 
-  /** @param {{ target?: string, audio?: string, every?: number, webcam?: string }} [opts] */
-  function start({ target, audio, every, webcam } = {}) {
+  /** @param {{ target?: string, screen?: string, audio?: string, every?: number, webcam?: string }} [opts] */
+  function start({ target, screen, audio, every, webcam } = {}) {
     if (rec) return Promise.resolve({ ok: false, error: 'running' });
     if (starting) return Promise.resolve({ ok: false, error: 'starting' });
     if (!host.available()) return Promise.resolve({ ok: false, error: 'unavailable' });
     const t = TARGETS.includes(target) ? target : 'screen';
+    const s = SCREENS.includes(screen) ? screen : 'active';
     const e = LAPSE_EVERY.includes(every) ? every : 0;
     // A timelapse has no sound: minutes squeezed into seconds would be noise.
     const a = e ? 'silent' : AUDIO.includes(audio) ? audio : 'sound';
     const w = !e && WEBCAM.includes(webcam) ? webcam : '';
     early = null;
-    starting = open(t, a, e, w).catch(() => ({ ok: false, error: 'failed' })).then((result) => {
+    starting = open(t, a, e, w, s).catch(() => ({ ok: false, error: 'failed' })).then((result) => {
       starting = null;
       // The window closed in the first instant: the end came before the start reply.
       if (rec && early) finish(early);
