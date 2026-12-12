@@ -25,9 +25,20 @@ function makeVoiceReads({ creds, watchState, command }) {
   // guildId rides along with the name because the widget's Channels tab remembers
   // which servers the user collapsed, and it has to remember them by something
   // that survives a rename — and that tells two servers with the same name apart.
-  async function enumGuildChannels(cap) {
+  async function enumGuildChannels(cap, { includeActive = false } = {}) {
     const g = await command('GET_GUILDS');
-    const guilds = Array.isArray(g?.guilds) ? g.guilds.slice(0, 30) : [];
+    const allGuilds = Array.isArray(g?.guilds) ? g.guilds : [];
+    const guilds = allGuilds.slice(0, 30);
+    if (includeActive) {
+      try {
+        const ch = await command('GET_SELECTED_VOICE_CHANNEL');
+        const activeGuildId = ch && ch.guild_id ? String(ch.guild_id) : '';
+        if (activeGuildId && !guilds.some((gu) => String(gu.id) === activeGuildId)) {
+          const extra = allGuilds.find((gu) => String(gu.id) === activeGuildId);
+          if (extra) guilds.push(extra);
+        }
+      } catch { /* not in a guild voice channel */ }
+    }
     const voice = [];
     const servers = [];
     for (const guild of guilds) {
@@ -49,8 +60,8 @@ function makeVoiceReads({ creds, watchState, command }) {
     return { voice, servers };
   }
 
-  async function enumVoiceChannels(cap) {
-    return (await enumGuildChannels(cap)).voice;
+  async function enumVoiceChannels(cap, opts) {
+    return (await enumGuildChannels(cap, opts)).voice;
   }
 
   // Server icons, kept for GUILD_ICON_TTL_MS: GET_GUILDS names the servers but has
@@ -98,7 +109,7 @@ function makeVoiceReads({ creds, watchState, command }) {
   // Voice channels across the user's guilds, for the editor picker. Degrades to []
   // so an offline Discord falls back to a typed channel-id field.
   async function listVoiceChannels() {
-    try { return await enumVoiceChannels(300); } catch { return []; }
+    try { return await enumVoiceChannels(300, { includeActive: true }); } catch { return []; }
   }
 
   // Live roster for the widget's Channels tab: who is currently connected in each

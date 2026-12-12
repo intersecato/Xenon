@@ -810,6 +810,26 @@ test('provider.voiceRoster degrades to { ok:false } when not connected', async (
   assert.ok(r.error);
 });
 
+test('provider.listVoiceChannels keeps the 30-guild cap but includes the active voice guild', async () => {
+  const tokensFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xdc-')), 'tokens.json');
+  fs.writeFileSync(tokensFile, JSON.stringify({ discord: { accessToken: 'tok', refreshToken: 'r', expiresAt: Date.now() + 3600_000, username: 'me' } }));
+  const guilds = Array.from({ length: 35 }, (_, i) => ({ id: String(1000 + i), name: `Guild ${i + 1}` }));
+  const p = dc.createDiscordProvider({
+    clientId: 'id', clientSecret: 'secret', tokensFile,
+    connect: () => Promise.resolve(fakePipe((cmd, args) => {
+      if (cmd === 'GET_GUILDS') return { guilds };
+      if (cmd === 'GET_SELECTED_VOICE_CHANNEL') return { id: 'ch_1034', guild_id: '1034', name: 'Voice' };
+      if (cmd === 'GET_CHANNELS') return { channels: [{ id: `ch_${args.guild_id}`, name: 'Voice', type: 2 }] };
+      return {};
+    })),
+  });
+  const chans = await p.listVoiceChannels();
+  assert.equal(chans.length, 31);
+  assert.equal(chans[30].guild, 'Guild 35');
+  assert.equal(chans[30].guildId, '1034');
+  p.close();
+});
+
 // A bad soundboard ref (non-numeric sound id) is rejected BEFORE any socket opens.
 test('provider.runAction rejects a bad soundboard ref without connecting', async () => {
   let connected = false;

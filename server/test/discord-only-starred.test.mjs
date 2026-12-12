@@ -24,7 +24,7 @@ function node(tag, cls, text) {
   };
 }
 
-function world({ favOnly, favs = ['2'] }) {
+function world({ favOnly, favs = ['2'], voice = null }) {
   const saved = [];
   const ctx = {
     hubSettings: { discordFavChannels: favs, discordCollapsedGuilds: [], discordFavOnly: favOnly },
@@ -44,7 +44,7 @@ function world({ favOnly, favs = ['2'] }) {
     { id: '3', name: 'Music', guild: 'B', guildId: '20' },
   ];
   const { paintChannels } = ctx.DiscordWidgetChannelList({
-    el: node, discordState: { connected: true, channels, voice: null, roster: new Map() }, runAction() {},
+    el: node, discordState: { connected: true, channels, voice, roster: new Map() }, runAction() {},
     toggleFav() {}, toggleGuild() {}, toggleAllGuilds() {}, memberChip: () => node('i'), memberShape: () => '',
   });
   const list = node('div', 'dc-chan-list');
@@ -78,6 +78,13 @@ test('nothing starred: no switch, the whole list as before', () => {
   const w = world({ favOnly: true, favs: [] });
   assert.match(w.all(), /Lobby/);
   assert.doesNotMatch(w.all(), /Only starred|Show all/);
+});
+
+test('with "Only starred" on, the server of the active voice channel is still shown', () => {
+  const w = world({ favOnly: true, voice: { channel: { id: '3' } } });
+  assert.match(w.all(), /Squad/);
+  assert.match(w.all(), /Music/);
+  assert.doesNotMatch(w.all(), /Lobby/);
 });
 
 test('the choice survives a save on both sides and from a widget on the screen', () => {
