@@ -4,7 +4,7 @@
 
 window.DeckEditorStepParams = (wrapper) => {
     const {
-      DA, appPickControl, audioDevicePickControl, captureScreenPickControl, claudeProjectPickControl, dashboardPageControl,
+      DA, appPickControl, audioDevicePickControl, claudeProjectPickControl, dashboardPageControl,
       discordChannelPickControl, discordSoundPickControl, field, haEntityPickControl,
       hotkeyCaptureControl, input, lightDevicePickControl, lightPartPickControl, obsPickControl,
       obsScenes, obsSources, runningAppPickControl, sbActionPickControl, sbCodeTriggerPickControl, sdkHandlerParams,
@@ -57,12 +57,6 @@ window.DeckEditorStepParams = (wrapper) => {
         if (step.type === 'hotkey' && p.name === 'keys') {
           if (step.params[p.name] == null) step.params[p.name] = '';
           f.appendChild(hotkeyCaptureControl(step, p.name));
-          host.appendChild(f);
-          return;
-        }
-        if (p.kind === 'captureScreen') {
-          if (step.params[p.name] == null) step.params[p.name] = '';
-          f.appendChild(captureScreenPickControl(step, p.name));
           host.appendChild(f);
           return;
         }
