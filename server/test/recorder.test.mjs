@@ -70,6 +70,7 @@ function setup(opts = {}) {
     onSaved: (e) => saved.push(e),
     ...(opts.options ? { options: opts.options } : {}),
     ...(opts.folder ? { folder: opts.folder } : {}),
+    ...(opts.listScreens ? { listScreens: opts.listScreens } : {}),
   });
   return { host, store, rec, changes, saved, dirs, advance: (ms) => { clock += ms; } };
 }
@@ -476,4 +477,30 @@ test('the Record key carries its screen to the recorder, and a key without one i
   assert.equal(validateAction({ type: 'record', target: 'screen', screen: 'primary' }).screen, 'primary');
   assert.equal(validateAction({ type: 'record', target: 'screen', screen: '2' }).screen, 'active');
   assert.equal('screen' in validateAction({ type: 'record', target: 'screen' }), false);
+});
+
+test('screen choice resolves persistent id at start and reports no_monitor when disconnected', async () => {
+  let screens = [
+    { index: 0, id: 'MONITOR\\AAA\\0001', name: 'DISPLAY1', primary: true },
+    { index: 1, id: 'MONITOR\\BBB\\0002', name: 'DISPLAY2', primary: false },
+  ];
+  const { host, rec } = setup({ listScreens: async () => screens });
+  const r1 = await rec.start({ target: 'screen', screen: 'MONITOR\\BBB\\0002' });
+  assert.equal(r1.ok, true);
+  assert.equal(host.requests[0].body.monitor, 1);
+  await rec.stop();
+
+  // Monitor reconnected at a different index: the persistent id still finds it.
+  screens = [
+    { index: 0, id: 'MONITOR\\BBB\\0002', name: 'DISPLAY5', primary: false },
+    { index: 1, id: 'MONITOR\\AAA\\0001', name: 'DISPLAY1', primary: true },
+  ];
+  const r2 = await rec.start({ target: 'screen', screen: 'MONITOR\\BBB\\0002' });
+  assert.equal(r2.ok, true);
+  assert.equal(host.requests[2].body.monitor, 0);
+  await rec.stop();
+
+  // Disconnected monitor: returns no_monitor without starting.
+  const r3 = await rec.start({ target: 'screen', screen: 'MONITOR\\GONE\\9999' });
+  assert.deepEqual(r3, { ok: false, error: 'no_monitor' });
 });

@@ -22,6 +22,7 @@
 
 const { pruneVideos } = require('./capture-prune');
 const { LAPSE_EVERY } = require('./captures');
+const { listScreensWithIds, resolveScreenIndex } = require('./screen-id');
 
 // The engine waits up to 10 s for the encoder to open, plus its own start. On
 // GNOME and KDE (Wayland) the first recording waits for the desktop's "share
@@ -54,6 +55,7 @@ const WEBCAM = Object.freeze(['tl', 'tr', 'bl', 'br']);
  *   folder?: () => Promise<{ dir: string, missing?: boolean }>, now?: () => number,
  *   onChange?: (state: object) => void, onSaved?: (e: RecordingSaved) => void,
  *   markers?: Pick<import('./capture-markers.js').CaptureMarkers, 'between'>,
+ *   listScreens?: () => Promise<Array<{ index: number, primary?: boolean, id?: string, name?: string }>>,
  * }} deps
  */
 function createRecorder({
@@ -61,6 +63,7 @@ function createRecorder({
   options = () => ({}), folder = async () => ({ dir: '' }),
   now = Date.now, onChange = () => {}, onSaved = () => {},
   markers = { between: () => [] },
+  listScreens = listScreensWithIds,
 }) {
   let rec = null;       // { id, file, game, target, since, info, ending }
   let starting = null;  // the start in progress
@@ -91,6 +94,14 @@ function createRecorder({
   }
 
   async function open(target, audio, every, webcam, screen) {
+    let mon = {};
+    if (target === 'screen' && screen === 'primary') {
+      mon = await mainMonitor();
+    } else if (target === 'screen' && screen && screen !== 'active') {
+      const resolved = resolveScreenIndex(await listScreens(), screen);
+      if (!resolved.ok) return { ok: false, error: resolved.error };
+      if (resolved.monitor != null) mon = { monitor: resolved.monitor };
+    }
     const g = String(game() || '');
     const o = opts();
     // The chosen folder, or Videos when it is gone (an unplugged drive): the
@@ -99,7 +110,6 @@ function createRecorder({
     try { where = (await folder()) || where; } catch { /* the default folder */ }
     const plan = await store.plan({ kind: 'recording', game: g, root: where.dir || undefined, lapse: every });
     try { await mkdir(plan.dir); } catch { return { ok: false, error: 'write_failed' }; }
-    const mon = target === 'screen' && screen === 'primary' ? await mainMonitor() : {};
     const wanted = { sound: audio !== 'silent', mic: audio === 'sound_mic' };
     const look = { fps: o.fps || FPS, height: o.height || 0, quality: o.quality || 'normal', badge: o.badge !== false };
     const lapse = every ? { every } : {};
@@ -136,7 +146,8 @@ function createRecorder({
     if (starting) return Promise.resolve({ ok: false, error: 'starting' });
     if (!host.available()) return Promise.resolve({ ok: false, error: 'unavailable' });
     const t = TARGETS.includes(target) ? target : 'screen';
-    const s = SCREENS.includes(screen) ? screen : 'active';
+    const rawS = typeof screen === 'string' ? screen.trim().slice(0, 256) : '';
+    const s = SCREENS.includes(rawS) ? rawS : (rawS || 'active');
     const e = LAPSE_EVERY.includes(every) ? every : 0;
     // A timelapse has no sound: minutes squeezed into seconds would be noise.
     const a = e ? 'silent' : AUDIO.includes(audio) ? audio : 'sound';
