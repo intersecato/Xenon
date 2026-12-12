@@ -25,7 +25,6 @@
     voice: null,          // last voice state (from the mount fetch or an SSE push)
     channels: null,       // cached voice-channel list
     channelsInflight: null,
-    lastMissingChanId: '', // avoids re-fetching channels on every SSE push during a DM call
     sounds: null,         // cached soundboard list (lazy: fetched when the tab opens)
     soundsInflight: null,
     previewAudio: null,   // shared <audio> for local sound auditions (one at a time)
@@ -114,7 +113,7 @@
   }
 
   // ── Favourite voice channels ───────────────────────────────────────────────
-  const { splitFavourites, favIds, collapsedIds, isCollapsed } = window.DiscordWidgetLists;
+  const { splitFavourites, favIds, collapsedIds, isCollapsed, listStale } = window.DiscordWidgetLists;
 
   // Appended rather than prepended: a new favourite goes to the BOTTOM of the
   // pinned group, so starring a second channel never moves the first one out
@@ -354,28 +353,13 @@
     syncNotifsLoad();      // lazily seed the notification feed the first time its tab is opened
   }
 
-  // Voice-channel list — fetched once when linked (deduped across the multi-pass
-  // layout init), then cached. Degrades to [] when Discord is offline.
+  // Voice-channel list, deduped across the multi-pass layout init ([] when Discord is offline).
   function loadChannels() {
     if (discordState.channelsInflight) return discordState.channelsInflight;
     discordState.channelsInflight = api('/stream/discord/channels').then(d => {
       discordState.channels = (d && d.ok && Array.isArray(d.channels)) ? d.channels : [];
     }).catch(() => { discordState.channels = []; }).finally(() => { discordState.channelsInflight = null; });
     return discordState.channelsInflight;
-  }
-
-  // Load channels on first connect, and refresh once if the user enters a voice
-  // channel whose guild wasn't in the cached list (e.g. a newly joined server).
-  function syncChannelsLoad() {
-    if (!(discordState.connected && discordState.voice && discordState.voice.ok)) return;
-    const curId = discordState.voice.channel ? String(discordState.voice.channel.id || '') : '';
-    if (!curId) discordState.lastMissingChanId = '';
-    if (discordState.channels === null) { loadChannels().then(paint); return; }
-    if (curId && curId !== discordState.lastMissingChanId && Array.isArray(discordState.channels)
-      && !discordState.channels.some(c => c.id === curId)) {
-      discordState.lastMissingChanId = curId;
-      loadChannels().then(paint);
-    }
   }
 
   async function pullVoice() {
@@ -426,12 +410,10 @@
       await pullVoice();
       // Load the channel list once Discord is actually reachable (voice.ok). If it
       // drops (app closed), forget the cached list so it reloads when it returns.
-      if (discordState.voice && discordState.voice.ok) {
-        if (discordState.channels === null) await loadChannels();
-        syncChannelsLoad();
-      } else { discordState.channels = null; discordState.sounds = null; discordState.lastMissingChanId = ''; }
+      if (discordState.voice?.ok) { if (listStale(discordState)) await loadChannels(); }
+      else { discordState.channels = null; discordState.sounds = null; }
     } else {
-      discordState.voice = null; discordState.channels = null; discordState.sounds = null; discordState.lastMissingChanId = '';
+      discordState.voice = null; discordState.channels = null; discordState.sounds = null;
     }
     paint();
   }
@@ -442,12 +424,13 @@
     if (!data || typeof data !== 'object') return;
     discordState.connected = !!data.connected;
     discordState.username = data.login || '';
+    const wasIn = discordState.voice?.channel?.id;   // tells a move into another channel from any other push
     discordState.voice = (data.voice && typeof data.voice === 'object') ? data.voice : null;
     // Feed health rides the same event ('off' | 'ok' | 'scope_missing') so the
     // Notifications tab can point at the one-time re-link without polling.
     if (typeof data.notif === 'string') discordState.notif.state = data.notif;
-    if (discordState.connected && discordState.voice && discordState.voice.ok) { syncChannelsLoad(); }
-    else if (!discordState.connected) { discordState.channels = null; discordState.sounds = null; discordState.notifItems = null; notifRevealed.clear(); discordState.notifUnread = 0; discordState.lastMissingChanId = ''; }
+    if (discordState.connected && discordState.voice?.ok) { if (listStale(discordState, wasIn)) loadChannels().then(paint); }
+    else if (!discordState.connected) { discordState.channels = null; discordState.sounds = null; discordState.notifItems = null; notifRevealed.clear(); discordState.notifUnread = 0; }
     paint();
   }
 

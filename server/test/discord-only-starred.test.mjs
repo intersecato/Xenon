@@ -95,3 +95,18 @@ test('the choice survives a save on both sides and from a widget on the screen',
   assert.match(read('../js/settings/normalize-settings.js'), /discordFavOnly: value\.discordFavOnly === true/);
   assert.equal(require('../grid/tile-settings.js').FIELDS.discordFavOnly, 'bool');
 });
+
+test('the channel list is read again only when the user moves into a channel it does not have', () => {
+  const ctx = { hubSettings: {} };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(read('../js/discord-widget/lists.js'), ctx);
+  const { listStale } = ctx.DiscordWidgetLists;
+  const listed = [{ id: '1' }, { id: '2' }];
+  const inChannel = (id) => ({ voice: { ok: true, channel: id ? { id } : null }, channels: listed });
+  assert.equal(listStale({ voice: { ok: true }, channels: null }), true, 'never read');
+  assert.equal(listStale(inChannel('9'), '1'), true, 'moved into a server joined since');
+  assert.equal(listStale(inChannel('9'), '9'), false, 'another push of the same call');
+  assert.equal(listStale(inChannel('2'), '1'), false, 'moved into a listed channel');
+  assert.equal(listStale(inChannel(''), '1'), false, 'left the call');
+});

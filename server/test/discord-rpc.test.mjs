@@ -830,6 +830,30 @@ test('provider.listVoiceChannels keeps the 30-guild cap but includes the active 
   p.close();
 });
 
+test('provider.listVoiceChannels keeps the channel the user is in even when the cap cut its server', async () => {
+  const tokensFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xdc-')), 'tokens.json');
+  fs.writeFileSync(tokensFile, JSON.stringify({ discord: { accessToken: 'tok', refreshToken: 'r', expiresAt: Date.now() + 3600_000, username: 'me' } }));
+  // 30 servers of 11 voice channels: the 300 cap ends inside the 28th, so the 30th is cut.
+  const guilds = Array.from({ length: 30 }, (_, i) => ({ id: `9000000000000000${10 + i}`, name: `Guild ${i + 1}` }));
+  const p = dc.createDiscordProvider({
+    clientId: 'id', clientSecret: 'secret', tokensFile,
+    connect: () => Promise.resolve(fakePipe((cmd, args) => {
+      if (cmd === 'GET_GUILDS') return { guilds };
+      if (cmd === 'GET_SELECTED_VOICE_CHANNEL') return { id: 'v900000000000000039_4', guild_id: '900000000000000039', name: 'Voice' };
+      if (cmd === 'GET_CHANNELS') return { channels: Array.from({ length: 11 }, (_, n) => ({ id: `v${args.guild_id}_${n}`, name: 'Voice', type: 2 })) };
+      return {};
+    })),
+  });
+  const chans = await p.listVoiceChannels();
+  assert.equal(chans.length, 311, 'the cap, then the whole server the user is in');
+  assert.ok(chans.some((c) => c.id === 'v900000000000000039_4'));
+  assert.equal(new Set(chans.map((c) => c.id)).size, chans.length, 'no channel twice');
+  const catalog = await p.channelCatalog();
+  assert.ok(catalog.channels.some((c) => c.id === 'v900000000000000039_4'), 'the SDK catalog has it too');
+  assert.equal(catalog.guilds.filter((gu) => gu.id === '900000000000000039').length, 1, 'its server once');
+  p.close();
+});
+
 // A bad soundboard ref (non-numeric sound id) is rejected BEFORE any socket opens.
 test('provider.runAction rejects a bad soundboard ref without connecting', async () => {
   let connected = false;
